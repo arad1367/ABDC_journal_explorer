@@ -46,12 +46,8 @@ ABDC-WEB/
 git clone https://github.com/arad1367/ABDC_journal_explorer.git
 cd ABDC_journal_explorer
 
-# Serve (fetch() requires HTTP, not file://)
-python -m http.server 8080
-# or: npx serve .
-
 # Open
-open http://localhost:8080
+open html file in your browser!
 ```
 
 ---
