@@ -1,0 +1,1095 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ABDC Journal Explorer — Pejman Ebrahimi</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg:         #04040e;
+      --cyan:       #00f5ff;
+      --cyan-d:     rgba(0,245,255,.14);
+      --purple:     #a855f7;
+      --purple-d:   rgba(168,85,247,.14);
+      --green:      #10d9a0;
+      --gold:       #fbbf24;
+      --text:       #c8d6e5;
+      --text-dim:   #4e607a;
+      --border:     rgba(0,245,255,.12);
+      --radius:     14px;
+      --glow-c:     0 0 22px rgba(0,245,255,.5);
+      --glow-p:     0 0 22px rgba(168,85,247,.5);
+    }
+    html, body { width:100%; height:100%; overflow-x:hidden; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    }
+
+    /* ════════════════════════════════════════════
+       LOADER SCREEN
+    ════════════════════════════════════════════ */
+    #loader {
+      position: fixed; inset: 0; z-index: 999;
+      background: var(--bg);
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      overflow: hidden;
+      will-change: opacity;
+    }
+
+    /* corner labels */
+    .ldr-lbl {
+      position: absolute;
+      font-size: .68rem; font-weight: 700;
+      letter-spacing: .2em; text-transform: uppercase;
+      color: rgba(0,245,255,.35);
+    }
+    .ldr-lbl.tl { top:38px; left:42px; }
+    .ldr-lbl.tr { top:38px; right:42px; text-align:right; }
+    .ldr-lbl.bl { bottom:38px; left:42px; }
+    .ldr-lbl.br { bottom:38px; right:42px; text-align:right; }
+
+    /* horizontal scan line that sweeps during load */
+    .ldr-scan {
+      position: absolute; left: 0; right: 0;
+      height: 1px;
+      background: linear-gradient(90deg, transparent, rgba(0,245,255,.4), transparent);
+      top: 0;
+      animation: scanSweep 2.8s linear infinite;
+    }
+    @keyframes scanSweep {
+      from { top:0; opacity:0; }
+      10%  { opacity:1; }
+      90%  { opacity:1; }
+      to   { top:100%; opacity:0; }
+    }
+
+    /* big counter */
+    .ldr-num-wrap {
+      display: flex; align-items: flex-start;
+      position: relative;
+    }
+    #ldr-num {
+      font-size: 28vw; font-weight: 900; line-height: .85;
+      letter-spacing: -.04em;
+      color: transparent;
+      -webkit-text-stroke: 1.5px rgba(0,245,255,.3);
+      font-variant-numeric: tabular-nums;
+      user-select: none;
+      transition: filter .2s ease;
+    }
+    .ldr-pct {
+      font-size: 9vw; font-weight: 800;
+      color: transparent;
+      -webkit-text-stroke: 1px rgba(0,245,255,.2);
+      margin-top: 2.5vw; margin-left: .5vw;
+    }
+
+    /* status text below number */
+    #ldr-status {
+      margin-top: 28px;
+      font-size: .72rem; font-weight: 600;
+      letter-spacing: .2em; text-transform: uppercase;
+      color: rgba(0,245,255,.3);
+      height: 18px;
+      transition: opacity .3s ease;
+    }
+
+    /* bottom progress track */
+    .ldr-progress {
+      position: absolute; bottom:54px;
+      left:10%; right:10%;
+    }
+    .ldr-bar-track {
+      width:100%; height:1px;
+      background: rgba(255,255,255,.07);
+      position: relative;
+    }
+    #ldr-bar {
+      height:1px; width:0%;
+      background: var(--cyan);
+      box-shadow: 0 0 10px var(--cyan), 0 0 24px rgba(0,245,255,.3);
+    }
+    /* small bright dot at tip of bar */
+    #ldr-bar::after {
+      content:''; position:absolute; right:-2px; top:-2px;
+      width:5px; height:5px; border-radius:50%;
+      background: #fff;
+      box-shadow: 0 0 8px var(--cyan), 0 0 20px var(--cyan);
+    }
+    .ldr-ticks {
+      display:flex; justify-content:space-between;
+      margin-top:8px;
+    }
+    .ldr-ticks span {
+      font-size:.6rem; color:rgba(255,255,255,.15);
+      letter-spacing:.08em;
+    }
+
+    /* ════════════════════════════════════════════
+       THREE.JS BG CANVAS
+    ════════════════════════════════════════════ */
+    #bg-canvas {
+      position: fixed; inset:0; z-index:0;
+      pointer-events: none;
+      width:100%!important; height:100%!important;
+    }
+
+    /* atmosphere overlays */
+    .atm-vignette {
+      position:fixed; inset:0; z-index:1; pointer-events:none;
+      background: radial-gradient(ellipse 85% 85% at 50% 50%,
+        rgba(4,4,14,0) 0%,
+        rgba(4,4,14,.5) 65%,
+        rgba(4,4,14,.94) 100%);
+    }
+    .atm-scanlines {
+      position:fixed; inset:0; z-index:1; pointer-events:none;
+      background: repeating-linear-gradient(
+        to bottom, transparent 0, transparent 3px,
+        rgba(0,0,0,.06) 3px, rgba(0,0,0,.06) 4px
+      );
+      opacity:.45;
+    }
+    /* corner frame lines */
+    .atm-frame {
+      position:fixed; inset:0; z-index:1; pointer-events:none;
+    }
+    .atm-frame::before, .atm-frame::after {
+      content:'';
+      position:absolute;
+      width:80px; height:80px;
+      border-color: rgba(0,245,255,.18);
+      border-style: solid;
+    }
+    .atm-frame::before {
+      top:24px; left:24px;
+      border-width: 1px 0 0 1px;
+    }
+    .atm-frame::after {
+      bottom:24px; right:24px;
+      border-width: 0 1px 1px 0;
+    }
+
+    /* ════════════════════════════════════════════
+       PAGE / MAIN CONTENT
+    ════════════════════════════════════════════ */
+    .page {
+      position:relative; z-index:2;
+      display:flex; flex-direction:column; align-items:center;
+      padding:76px 20px 64px;
+      min-height:100vh;
+      opacity:0; /* revealed after loader */
+    }
+
+    /* header */
+    header { text-align:center; margin-bottom:56px; }
+
+    .logo-badge {
+      display:inline-block;
+      background: linear-gradient(135deg, var(--cyan-d), var(--purple-d));
+      border: 1px solid rgba(0,245,255,.25);
+      color: var(--cyan);
+      font-size:.7rem; font-weight:700; letter-spacing:.22em;
+      text-transform:uppercase; padding:6px 20px; border-radius:100px;
+      margin-bottom:28px;
+      box-shadow: var(--glow-c);
+      animation: badgePulse 3s ease-in-out infinite;
+    }
+    @keyframes badgePulse {
+      0%,100% { box-shadow:0 0 14px rgba(0,245,255,.4); }
+      50%      { box-shadow:0 0 30px rgba(0,245,255,.8); }
+    }
+
+    h1 {
+      font-size: clamp(2.6rem, 6.5vw, 4.6rem);
+      font-weight:900; line-height:1.06; letter-spacing:-.025em;
+      background: linear-gradient(140deg, #fff 0%, var(--cyan) 48%, var(--purple) 100%);
+      -webkit-background-clip:text; -webkit-text-fill-color:transparent;
+      background-clip:text; margin-bottom:20px;
+    }
+    .sub {
+      font-size:1.05rem; color:var(--text-dim);
+      max-width:540px; line-height:1.7;
+    }
+
+    /* search */
+    .search-wrap { width:100%; max-width:780px; margin-bottom:52px; }
+    .search-modes { display:flex; gap:8px; margin-bottom:14px; flex-wrap:wrap; }
+    .mode-btn {
+      background:transparent; border:1px solid var(--border);
+      color:var(--text-dim); padding:7px 20px; border-radius:100px;
+      cursor:pointer; font-size:.82rem; font-weight:600;
+      letter-spacing:.05em; transition:all .2s;
+    }
+    .mode-btn:hover { border-color:var(--cyan); color:var(--cyan); }
+    .mode-btn.active {
+      background:var(--cyan-d); border-color:var(--cyan);
+      color:var(--cyan); box-shadow:var(--glow-c);
+    }
+    .search-field { position:relative; display:flex; align-items:center; }
+    .search-icon {
+      position:absolute; left:20px;
+      color:var(--cyan); opacity:.5; pointer-events:none;
+    }
+    #search-input {
+      width:100%; background:rgba(4,4,14,.84);
+      border:1.5px solid rgba(0,245,255,.18);
+      color:#fff; font-size:1.1rem;
+      padding:18px 165px 18px 56px; border-radius:var(--radius);
+      outline:none; backdrop-filter:blur(22px);
+      transition:border-color .25s, box-shadow .25s;
+      caret-color:var(--cyan);
+    }
+    #search-input::placeholder { color:var(--text-dim); }
+    #search-input:focus {
+      border-color:var(--cyan);
+      box-shadow:var(--glow-c), inset 0 0 0 1px rgba(0,245,255,.05);
+    }
+    #search-btn {
+      position:absolute; right:8px;
+      background:linear-gradient(135deg, var(--cyan), var(--purple));
+      color:#04040e; font-weight:800; font-size:.88rem;
+      letter-spacing:.08em; border:none;
+      padding:11px 26px; border-radius:10px;
+      cursor:pointer; transition:opacity .2s, transform .15s;
+    }
+    #search-btn:hover { opacity:.85; transform:translateY(-1px); }
+    #search-btn:active { transform:translateY(0); }
+    .hint { margin-top:10px; font-size:.78rem; color:var(--text-dim); padding-left:4px; }
+
+    /* loader */
+    #page-loader {
+      display:none; flex-direction:column;
+      align-items:center; gap:18px; padding:60px 0;
+    }
+    .spinner {
+      width:44px; height:44px;
+      border:3px solid rgba(0,245,255,.12);
+      border-top-color:var(--cyan); border-radius:50%;
+      animation:spin .8s linear infinite;
+    }
+    @keyframes spin { to { transform:rotate(360deg); } }
+
+    /* results */
+    #results { width:100%; max-width:900px; display:none; }
+    .results-header {
+      display:flex; align-items:center; gap:14px;
+      margin-bottom:22px; flex-wrap:wrap;
+    }
+    .results-header h2 {
+      font-size:1.2rem; font-weight:700;
+      background:linear-gradient(90deg, var(--cyan), var(--purple));
+      -webkit-background-clip:text; -webkit-text-fill-color:transparent;
+      background-clip:text;
+    }
+    .query-chip {
+      background:var(--cyan-d); border:1px solid rgba(0,245,255,.3);
+      color:var(--cyan); font-size:.78rem; font-weight:700;
+      padding:4px 14px; border-radius:100px;
+    }
+    .year-tabs { display:flex; gap:6px; margin-bottom:22px; flex-wrap:wrap; }
+    .year-tab {
+      background:transparent; border:1px solid var(--border);
+      color:var(--text-dim); padding:8px 22px; border-radius:100px;
+      cursor:pointer; font-size:.85rem; font-weight:700;
+      letter-spacing:.04em; transition:all .2s;
+    }
+    .year-tab:hover { border-color:var(--purple); color:var(--purple); }
+    .year-tab.active {
+      background:var(--purple-d); border-color:var(--purple);
+      color:var(--purple); box-shadow:var(--glow-p);
+    }
+    .listed-dot {
+      display:inline-block; width:7px; height:7px;
+      border-radius:50%; margin-left:7px; vertical-align:middle;
+      background:var(--green); box-shadow:0 0 8px var(--green);
+    }
+    .unlisted-dot {
+      display:inline-block; width:7px; height:7px;
+      border-radius:50%; margin-left:7px; vertical-align:middle;
+      background:var(--text-dim);
+    }
+    .year-panel { display:none; }
+    .year-panel.active { display:block; }
+
+    /* journal card */
+    .journal-card {
+      background:rgba(4,4,14,.8); border:1px solid var(--border);
+      border-radius:var(--radius); padding:32px 36px;
+      backdrop-filter:blur(24px);
+      animation:fadeUp .35s ease;
+    }
+    @keyframes fadeUp {
+      from { opacity:0; transform:translateY(16px); }
+      to   { opacity:1; transform:translateY(0); }
+    }
+    .card-top { display:flex; align-items:flex-start; gap:18px; flex-wrap:wrap; margin-bottom:28px; }
+    .journal-title-card { flex:1; min-width:200px; font-size:1.3rem; font-weight:800; line-height:1.35; color:#fff; }
+    .rating-badge {
+      flex-shrink:0; font-size:1.8rem; font-weight:900;
+      padding:10px 24px; border-radius:12px; border:2px solid; line-height:1;
+    }
+    .rating-badge.astar { color:var(--gold); border-color:var(--gold); background:rgba(251,191,36,.1); box-shadow:0 0 22px rgba(251,191,36,.35); text-shadow:0 0 14px var(--gold); }
+    .rating-badge.a     { color:var(--cyan); border-color:var(--cyan); background:var(--cyan-d); box-shadow:var(--glow-c); text-shadow:0 0 12px var(--cyan); }
+    .rating-badge.b     { color:var(--purple); border-color:var(--purple); background:var(--purple-d); box-shadow:var(--glow-p); text-shadow:0 0 12px var(--purple); }
+    .rating-badge.c     { color:var(--green); border-color:var(--green); background:rgba(16,217,160,.1); box-shadow:0 0 18px rgba(16,217,160,.28); text-shadow:0 0 10px var(--green); }
+    .card-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:14px; }
+    .card-field {
+      background:rgba(255,255,255,.03); border:1px solid rgba(255,255,255,.06);
+      border-radius:10px; padding:14px 16px;
+    }
+    .card-field label { display:block; font-size:.67rem; font-weight:700; letter-spacing:.13em; text-transform:uppercase; color:var(--text-dim); margin-bottom:5px; }
+    .card-field span { font-size:.94rem; font-weight:600; color:#e2e8f0; }
+    .card-field span.iv { font-family:'Courier New',monospace; color:var(--cyan); font-size:.88rem; }
+    .card-field a { color:var(--purple); text-decoration:none; font-size:.85rem; word-break:break-all; }
+    .card-field a:hover { text-decoration:underline; }
+
+    /* not listed */
+    .not-listed {
+      background:rgba(4,4,14,.6); border:1px solid rgba(255,255,255,.06);
+      border-radius:var(--radius); padding:52px 36px; text-align:center;
+      backdrop-filter:blur(20px); animation:fadeUp .35s ease;
+    }
+    .not-listed-icon { font-size:2.6rem; margin-bottom:18px; opacity:.3; }
+    .not-listed h3 { font-size:1.1rem; font-weight:700; color:var(--text-dim); margin-bottom:8px; }
+    .not-listed p { font-size:.9rem; color:var(--text-dim); opacity:.65; }
+
+    #empty-state { display:none; text-align:center; padding:60px 20px; color:var(--text-dim); }
+    .empty-icon { font-size:3rem; margin-bottom:18px; opacity:.3; }
+
+    /* ════════════════════════════════════════════
+       FOOTER
+    ════════════════════════════════════════════ */
+    footer {
+      position:relative; z-index:2;
+      padding:52px 20px 40px;
+      border-top:1px solid rgba(0,245,255,.07);
+      text-align:center;
+      opacity:0; /* revealed after loader */
+    }
+    .footer-inner { display:flex; flex-direction:column; align-items:center; gap:22px; }
+
+    /* pulsing emblem */
+    .footer-emblem { position:relative; width:68px; height:68px; display:flex; align-items:center; justify-content:center; }
+    .emblem-ring {
+      position:absolute; inset:0; border-radius:50%;
+      border:1.5px solid var(--cyan);
+      animation:ringPulse 2.8s ease-in-out infinite;
+    }
+    .emblem-ring:nth-child(2) { inset:-9px; border-color:var(--purple); animation-delay:.95s; }
+    .emblem-ring:nth-child(3) { inset:-20px; border-color:rgba(0,245,255,.18); animation-delay:1.9s; }
+    @keyframes ringPulse {
+      0%  { opacity:.9; transform:scale(1); }
+      60% { opacity:.12; transform:scale(1.2); }
+      100%{ opacity:.9; transform:scale(1); }
+    }
+    .emblem-letter {
+      font-size:1.7rem; font-weight:900;
+      background:linear-gradient(135deg, var(--cyan), var(--purple));
+      -webkit-background-clip:text; -webkit-text-fill-color:transparent; background-clip:text;
+      animation:ltrGlow 2.8s ease-in-out infinite;
+    }
+    @keyframes ltrGlow {
+      0%,100% { filter:drop-shadow(0 0 4px var(--cyan)); }
+      50%      { filter:drop-shadow(0 0 16px var(--cyan)); }
+    }
+
+    .footer-name {
+      font-size:1.6rem; font-weight:800; letter-spacing:-.01em;
+      background:linear-gradient(110deg, var(--cyan) 0%, #fff 45%, var(--purple) 100%);
+      -webkit-background-clip:text; -webkit-text-fill-color:transparent; background-clip:text;
+      background-size:200% auto;
+      animation:nameShimmer 4s linear infinite;
+    }
+    @keyframes nameShimmer { 0%{background-position:0% center;} 100%{background-position:200% center;} }
+
+    .footer-divider {
+      width:130px; height:1px;
+      background:linear-gradient(90deg, transparent, var(--cyan), transparent);
+      animation:divGlow 3s ease-in-out infinite;
+    }
+    @keyframes divGlow { 0%,100%{opacity:.35;} 50%{opacity:1; box-shadow:0 0 12px var(--cyan);} }
+
+    .footer-contact { display:flex; align-items:center; gap:12px; }
+    .contact-label { font-size:.7rem; font-weight:700; letter-spacing:.15em; text-transform:uppercase; color:var(--text-dim); }
+    .contact-link {
+      font-size:.88rem; font-weight:600; color:var(--cyan);
+      text-decoration:none; border:1px solid rgba(0,245,255,.25);
+      padding:6px 18px; border-radius:100px; transition:all .25s;
+      animation:contactGlow 3s ease-in-out infinite;
+    }
+    .contact-link:hover { background:var(--cyan-d); box-shadow:var(--glow-c); }
+    @keyframes contactGlow {
+      0%,100%{ box-shadow:0 0 0 transparent; border-color:rgba(0,245,255,.25); }
+      50%    { box-shadow:0 0 16px rgba(0,245,255,.38); border-color:rgba(0,245,255,.58); }
+    }
+
+    .footer-copy {
+      font-size:.8rem; color:var(--text-dim); letter-spacing:.03em;
+      animation:dimPulse 3.5s ease-in-out infinite;
+    }
+    @keyframes dimPulse { 0%,100%{opacity:.65;} 50%{opacity:1;} }
+
+    /* responsive */
+    @media(max-width:600px){
+      .page{padding:44px 16px 48px;}
+      h1{font-size:2.2rem;}
+      .journal-card,.not-listed{padding:22px 18px;}
+      #search-input{padding:15px 130px 15px 48px;font-size:1rem;}
+      #search-btn{padding:9px 18px;font-size:.82rem;}
+      #ldr-num{font-size:40vw;}
+      .ldr-pct{font-size:13vw;}
+    }
+  </style>
+</head>
+<body>
+
+<!-- ══════════════════════════ LOADER ═════════════════════════ -->
+<div id="loader">
+  <div class="ldr-scan"></div>
+
+  <div class="ldr-lbl tl">ABDC Journal Explorer</div>
+  <div class="ldr-lbl tr">v2025</div>
+  <div class="ldr-lbl bl">by Pejman Ebrahimi</div>
+  <div class="ldr-lbl br" id="ldr-status-corner">Initializing</div>
+
+  <div class="ldr-num-wrap">
+    <div id="ldr-num">0</div>
+    <div class="ldr-pct">%</div>
+  </div>
+  <div id="ldr-status">Initializing visualization engine</div>
+
+  <div class="ldr-progress">
+    <div class="ldr-bar-track"><div id="ldr-bar"></div></div>
+    <div class="ldr-ticks">
+      <span>0</span><span>25</span><span>50</span><span>75</span><span>100</span>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════ BACKGROUND ═════════════════════ -->
+<canvas id="bg-canvas"></canvas>
+<div class="atm-vignette"></div>
+<div class="atm-scanlines"></div>
+<div class="atm-frame"></div>
+
+<!-- ══════════════════════════ MAIN PAGE ══════════════════════ -->
+<div class="page" id="main-page">
+
+  <header>
+    <div class="logo-badge">ABDC Journal Quality List</div>
+    <h1>Journal<br>Explorer</h1>
+    <p class="sub">Search across six ABDC Journal Quality Lists (2010–2025) by title,
+      ISSN, or online ISSN — see how rankings have evolved over time.</p>
+  </header>
+
+  <div class="search-wrap">
+    <div class="search-modes">
+      <button class="mode-btn active" data-mode="title">Journal Title</button>
+      <button class="mode-btn" data-mode="issn">ISSN</button>
+      <button class="mode-btn" data-mode="issn_online">ISSN Online</button>
+    </div>
+    <div class="search-field">
+      <svg class="search-icon" width="20" height="20" viewBox="0 0 24 24" fill="none"
+           stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
+      </svg>
+      <input id="search-input" type="text"
+             placeholder="e.g. Academy of Management Journal…"
+             autocomplete="off" spellcheck="false"/>
+      <button id="search-btn">Search</button>
+    </div>
+    <p class="hint">Press Enter or click Search — scans all 6 lists simultaneously</p>
+  </div>
+
+  <div id="page-loader">
+    <div class="spinner"></div>
+    <span style="color:var(--text-dim);font-size:.9rem;">Searching 16,000+ entries…</span>
+  </div>
+
+  <div id="results">
+    <div class="results-header">
+      <h2>Results</h2>
+      <span class="query-chip" id="query-chip"></span>
+    </div>
+    <div class="year-tabs" id="year-tabs">
+      <button class="year-tab active" data-year="2025">2025 <span class="unlisted-dot"></span></button>
+      <button class="year-tab" data-year="2022">2022 <span class="unlisted-dot"></span></button>
+      <button class="year-tab" data-year="2019">2019 <span class="unlisted-dot"></span></button>
+      <button class="year-tab" data-year="2016">2016 <span class="unlisted-dot"></span></button>
+      <button class="year-tab" data-year="2013">2013 <span class="unlisted-dot"></span></button>
+      <button class="year-tab" data-year="2010">2010 <span class="unlisted-dot"></span></button>
+    </div>
+    <div id="panels"></div>
+  </div>
+
+  <div id="empty-state">
+    <div class="empty-icon">🔍</div>
+    <p style="font-size:1rem;font-weight:600;color:var(--text);margin-bottom:8px;">No results found</p>
+    <p>Try a different query or search mode.</p>
+  </div>
+</div>
+
+<!-- ══════════════════════════ FOOTER ═════════════════════════ -->
+<footer id="main-footer">
+  <div class="footer-inner">
+    <div class="footer-emblem">
+      <div class="emblem-ring"></div>
+      <div class="emblem-ring"></div>
+      <div class="emblem-ring"></div>
+      <span class="emblem-letter">P</span>
+    </div>
+    <div class="footer-name">Pejman Ebrahimi</div>
+    <div class="footer-divider"></div>
+    <div class="footer-contact">
+      <span class="contact-label">Contact</span>
+      <a class="contact-link" href="mailto:pejman.ebrahimi77@gmail.com">pejman.ebrahimi77@gmail.com</a>
+    </div>
+    <p class="footer-copy">&copy; 2026 Pejman Ebrahimi &mdash; All Rights Reserved</p>
+  </div>
+</footer>
+
+<!-- ══════════════════════════════════════════════════════════
+     MATH UTILITIES  (inspired by Active Theory framework)
+═══════════════════════════════════════════════════════════ -->
+<script>
+/* Seeded RNG for deterministic panel placement */
+function RNG(seed) {
+  this.m = 2147483648; this.a = 1103515245; this.c = 12345;
+  this.state = seed || Math.floor(Math.random() * (this.m - 1));
+}
+RNG.prototype.next = function () {
+  this.state = (this.a * this.state + this.c) % this.m;
+  return this.state / (this.m - 1);
+};
+
+const rng = new RNG(1337);
+
+const M = {
+  lerp:       (a, b, t)        => a + (b - a) * t,
+  clamp:      (v, lo, hi)      => Math.min(Math.max(v, lo), hi),
+  smoothStep: (mn, mx, v)      => { const x = M.clamp((v-mn)/(mx-mn),0,1); return x*x*(3-2*x); },
+  map:        (v,a,b,c,d)      => c + (v-a)*(d-c)/(b-a),
+  easeInOut:  t                => t<.5 ? 2*t*t : -1+(4-2*t)*t,
+  easeOutExpo:t                => t===1 ? 1 : 1 - Math.pow(2, -10*t),
+  easeOutCubic:t               => 1 - Math.pow(1-t,3),
+  rand:       ()               => rng.next(),
+  randRange:  (lo,hi)          => lo + rng.next()*(hi-lo),
+};
+</script>
+
+<!-- ══════════════════════════════════════════════════════════
+     THREE.JS  —  3-D publisher panel scene
+═══════════════════════════════════════════════════════════ -->
+<script>
+(function buildScene() {
+
+/* ── Publisher data with real Clearbit logo domains ─────── */
+const PUBS = [
+  { name:'Elsevier',              abbr:'ELS',  accent:'#FF6900', bg:'#1a0400', domain:'elsevier.com'           },
+  { name:'Springer Nature',       abbr:'SN',   accent:'#009FC7', bg:'#00101a', domain:'springernature.com'     },
+  { name:'Wiley',                 abbr:'WLY',  accent:'#004B87', bg:'#00091a', domain:'wiley.com'              },
+  { name:'SAGE Publications',     abbr:'SAGE', accent:'#00853E', bg:'#001408', domain:'sagepub.com'            },
+  { name:'Taylor & Francis',      abbr:'T&F',  accent:'#E31837', bg:'#1a0003', domain:'taylorandfrancis.com'   },
+  { name:'Emerald Publishing',    abbr:'EMR',  accent:'#00A651', bg:'#001408', domain:'emeraldpublishing.com'  },
+  { name:'Oxford Univ. Press',    abbr:'OUP',  accent:'#4A80B5', bg:'#000d1a', domain:'oup.com'                },
+  { name:'Cambridge Univ. Press', abbr:'CUP',  accent:'#6BAED6', bg:'#000d18', domain:'cambridge.org'          },
+  { name:'IEEE',                  abbr:'IEEE', accent:'#00629B', bg:'#000c18', domain:'ieee.org'               },
+  { name:'INFORMS',               abbr:'INF',  accent:'#8B2FC9', bg:'#0d0022', domain:'informs.org'            },
+  { name:'Routledge',             abbr:'RTL',  accent:'#C8102E', bg:'#1a0002', domain:'routledge.com'          },
+  { name:'De Gruyter',            abbr:'DGR',  accent:'#FF5800', bg:'#1a0800', domain:'degruyter.com'          },
+  { name:'Nature Portfolio',      abbr:'NPG',  accent:'#E94C1F', bg:'#180500', domain:'nature.com'             },
+  { name:'PLOS',                  abbr:'PLS',  accent:'#23A3CB', bg:'#001318', domain:'plos.org'               },
+  { name:'ACM',                   abbr:'ACM',  accent:'#0085CA', bg:'#00101a', domain:'acm.org'                },
+  { name:'Frontiers',             abbr:'FRT',  accent:'#E2231A', bg:'#1a0100', domain:'frontiersin.org'        },
+  { name:'MIT Press',             abbr:'MIT',  accent:'#A31F34', bg:'#180005', domain:'mitpress.mit.edu'       },
+  { name:'ACS Publications',      abbr:'ACS',  accent:'#0071BC', bg:'#00091a', domain:'pubs.acs.org'           },
+];
+
+/* ── Canvas helpers ──────────────────────────────────────── */
+function rrRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x+r,y);
+  ctx.lineTo(x+w-r,y); ctx.quadraticCurveTo(x+w,y,x+w,y+r);
+  ctx.lineTo(x+w,y+h-r); ctx.quadraticCurveTo(x+w,y+h,x+w-r,y+h);
+  ctx.lineTo(x+r,y+h); ctx.quadraticCurveTo(x,y+h,x,y+h-r);
+  ctx.lineTo(x,y+r); ctx.quadraticCurveTo(x,y,x+r,y);
+  ctx.closePath();
+}
+function hexA(hex, a) {
+  const r=parseInt(hex.slice(1,3),16), g=parseInt(hex.slice(3,5),16), b=parseInt(hex.slice(5,7),16);
+  return `rgba(${r},${g},${b},${a})`;
+}
+
+/* Draw one publisher card onto ctx */
+function drawCard(ctx, pub, W, H, logoImg) {
+  ctx.clearRect(0,0,W,H);
+
+  /* Background */
+  const bg = ctx.createLinearGradient(0,0,W,H);
+  bg.addColorStop(0, pub.bg);
+  bg.addColorStop(1,'#03030e');
+  ctx.fillStyle = bg;
+  rrRect(ctx,0,0,W,H,22); ctx.fill();
+
+  /* Top-corner radial glow (brand colour spill) */
+  const glowG = ctx.createRadialGradient(W*.18,H*.22,0, W*.18,H*.22, W*.7);
+  glowG.addColorStop(0, hexA(pub.accent,.2));
+  glowG.addColorStop(1,'transparent');
+  ctx.fillStyle = glowG;
+  rrRect(ctx,0,0,W,H,22); ctx.fill();
+
+  /* Border */
+  ctx.strokeStyle = hexA(pub.accent,.48);
+  ctx.lineWidth = 1.5;
+  rrRect(ctx,1,1,W-2,H-2,21); ctx.stroke();
+
+  /* ── Logo box ─────────────────── */
+  const LX=28, LY=26, LS=72;
+  if (logoImg) {
+    /* white pill bg */
+    ctx.fillStyle = '#ffffff';
+    rrRect(ctx,LX,LY,LS,LS,10); ctx.fill();
+    /* composit logo, fit inside box */
+    const sc  = Math.min(LS/logoImg.naturalWidth, LS/logoImg.naturalHeight) * 0.76;
+    const lw  = logoImg.naturalWidth  * sc;
+    const lh  = logoImg.naturalHeight * sc;
+    ctx.drawImage(logoImg, LX+(LS-lw)*.5, LY+(LS-lh)*.5, lw, lh);
+  } else {
+    /* stylised initial */
+    ctx.fillStyle = hexA(pub.accent,.22);
+    rrRect(ctx,LX,LY,LS,LS,10); ctx.fill();
+    ctx.font = `900 ${LS*.58}px "Segoe UI Black","Arial Black",Arial`;
+    ctx.fillStyle = pub.accent;
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.shadowColor = pub.accent; ctx.shadowBlur = 10;
+    ctx.fillText(pub.abbr[0], LX+LS*.5, LY+LS*.5);
+    ctx.shadowBlur=0;
+    ctx.textAlign='left'; ctx.textBaseline='alphabetic';
+  }
+
+  /* ── Accent bar beside logo ───── */
+  const barX = LX+LS+14, barY = LY+LS*.5-1;
+  const barG = ctx.createLinearGradient(barX,0,barX+130,0);
+  barG.addColorStop(0, pub.accent);
+  barG.addColorStop(1,'transparent');
+  ctx.fillStyle = barG;
+  ctx.shadowColor = pub.accent; ctx.shadowBlur = 5;
+  ctx.fillRect(barX, barY, 130, 2);
+  ctx.shadowBlur = 0;
+
+  /* small year tag beside logo */
+  ctx.font = '500 13px "Segoe UI",Arial';
+  ctx.fillStyle = hexA(pub.accent,.55);
+  ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText('Academic Publisher', barX, LY+LS*.5+12);
+
+  /* ── Publisher name ────────────── */
+  ctx.textBaseline = 'alphabetic';
+  const nSize = pub.name.length>18?25 : pub.name.length>14?29 : 34;
+  ctx.font = `700 ${nSize}px "Segoe UI",Arial`;
+  ctx.fillStyle = '#f0f4ff';
+  ctx.shadowColor = hexA(pub.accent,.4); ctx.shadowBlur = 8;
+  ctx.fillText(pub.name, LX, H-44);
+  ctx.shadowBlur = 0;
+
+  /* subtitle */
+  ctx.font = '500 15px "Segoe UI",Arial';
+  ctx.fillStyle = hexA(pub.accent,.65);
+  ctx.fillText('Peer-reviewed journals', LX, H-22);
+
+  /* ── Corner dots (brand accent) ── */
+  for (let i=0;i<4;i++){
+    ctx.beginPath();
+    ctx.arc(W-30-i*15, 36, 2.2, 0, Math.PI*2);
+    ctx.fillStyle = hexA(pub.accent, .6-i*.12);
+    ctx.fill();
+  }
+
+  /* ── Bottom gradient line ─────── */
+  const lineG = ctx.createLinearGradient(0,0,W,0);
+  lineG.addColorStop(0,'transparent');
+  lineG.addColorStop(.5, hexA(pub.accent,.35));
+  lineG.addColorStop(1,'transparent');
+  ctx.fillStyle = lineG;
+  ctx.fillRect(0, H-3, W, 2);
+}
+
+/* ── Create Three.js texture, try real logo first ───────── */
+function makePubTexture(pub) {
+  const CW=512, CH=288;
+  const c = document.createElement('canvas');
+  c.width=CW; c.height=CH;
+  const ctx = c.getContext('2d');
+
+  // Draw fallback canvas first
+  drawCard(ctx, pub, CW, CH, null);
+  const tex = new THREE.CanvasTexture(c);
+
+  // Async-load real logo from Clearbit; update texture on success
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.onload = () => {
+    drawCard(ctx, pub, CW, CH, img);
+    tex.needsUpdate = true;
+  };
+  // Clearbit favicon/logo API (128px PNG, no CORS issues)
+  img.src = `https://logo.clearbit.com/${pub.domain}`;
+
+  return tex;
+}
+
+/* ── Three.js scene setup ───────────────────────────────── */
+const bgCanvas  = document.getElementById('bg-canvas');
+const renderer  = new THREE.WebGLRenderer({ canvas:bgCanvas, alpha:true, antialias:true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+const scene  = new THREE.Scene();
+scene.fog    = new THREE.FogExp2(0x04040e, 0.032);
+
+const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 110);
+// Start far back; will be animated forward on reveal
+camera.position.set(0, 0, 22);
+
+function resize() {
+  const W=window.innerWidth, H=window.innerHeight;
+  renderer.setSize(W,H,false);
+  camera.aspect=W/H;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+resize();
+
+/* ── Grid floor ─────────────────────────────────────────── */
+const gridMat = new THREE.LineBasicMaterial({ color:0x00f5ff, transparent:true, opacity:.038 });
+const GS=70, GD=22, step=GS/GD, half=GS/2;
+const gPts=[];
+for(let i=0;i<=GD;i++){
+  const v=-half+i*step;
+  gPts.push(-half,-half,v, half,-half,v, v,-half,-half, v,-half,half);
+}
+const gGeo=new THREE.BufferGeometry();
+gGeo.setAttribute('position', new THREE.Float32BufferAttribute(gPts,3));
+const grid=new THREE.LineSegments(gGeo,gridMat);
+grid.position.y=-14;
+scene.add(grid);
+
+/* ── Publisher panels ───────────────────────────────────── */
+const PW=3.9, PH=PW*(288/512);
+const meshes=[];
+
+// Two rings of panels (inner ring + outer ring)
+const allPubs = [...PUBS, ...PUBS]; // repeat for density (36 total)
+
+allPubs.forEach((pub, i) => {
+  const tex = makePubTexture(pub);
+  const geo = new THREE.PlaneGeometry(PW, PH);
+  const mat = new THREE.MeshBasicMaterial({ map:tex, transparent:true, opacity:0, depthWrite:false, side:THREE.DoubleSide });
+  const mesh= new THREE.Mesh(geo, mat);
+
+  const ring   = Math.floor(i / PUBS.length); // 0 = inner, 1 = outer
+  const idxIn  = i % PUBS.length;
+  const total  = PUBS.length;
+
+  // Deterministic placement via seeded RNG
+  const angle  = (idxIn / total) * Math.PI * 2 + ring * (Math.PI / total);
+  const radius = ring===0 ? M.randRange(10,17) : M.randRange(5,10);
+  const zBase  = ring===0 ? M.randRange(-18,-8) : M.randRange(-6,-2);
+
+  mesh.position.set(
+    Math.cos(angle)*radius,
+    M.randRange(-9,9),
+    zBase
+  );
+  mesh.rotation.y = -angle * .1 + M.randRange(-.25,.25);
+  mesh.rotation.x = M.randRange(-.1,.1);
+
+  const targetOp = ring===0 ? M.randRange(.32,.48) : M.randRange(.52,.68);
+
+  mesh.userData = {
+    baseX:    mesh.position.x,
+    baseY:    mesh.position.y,
+    floatSpX: M.randRange(.18,.38) * (M.rand()>.5?1:-1),
+    floatSpY: M.randRange(.12,.26) * (M.rand()>.5?1:-1),
+    phase:    M.randRange(0, Math.PI*2),
+    targetOp,
+  };
+
+  scene.add(mesh);
+  meshes.push(mesh);
+});
+
+/* ── Mouse parallax ─────────────────────────────────────── */
+let mouseX=0, mouseY=0;
+window.addEventListener('mousemove', e => {
+  mouseX = (e.clientX/window.innerWidth  - .5)*2;
+  mouseY = (e.clientY/window.innerHeight - .5)*2;
+});
+
+/* ── Camera state (lerped) ──────────────────────────────── */
+let camX=0, camY=0, camZ=22; // Z animates from 22→12 on reveal
+let camTargetZ = 22;
+
+/* ── Render loop ────────────────────────────────────────── */
+const clock = new THREE.Clock();
+let revealed = false;
+let revealT  = 0; // 0→1 over ~2s
+
+function animate() {
+  requestAnimationFrame(animate);
+  const t = clock.getElapsedTime();
+
+  // Camera reveal: slide forward
+  if (revealed) {
+    revealT = Math.min(revealT + 0.006, 1);
+    camTargetZ = M.lerp(22, 12, M.easeOutCubic(revealT));
+  }
+
+  // Slow drift orbit
+  const orbit  = t * 0.038;
+  const oR     = 1.6;
+  const tCamX  = Math.sin(orbit) * oR + mouseX * 2.8;
+  const tCamY  = Math.cos(orbit*.7) * .9 - mouseY * 1.6;
+  camX += (tCamX  - camX)  * 0.022;
+  camY += (tCamY  - camY)  * 0.022;
+  camZ += (camTargetZ-camZ) * 0.018;
+
+  camera.position.set(camX, camY, camZ);
+  camera.lookAt(0, 0, 0);
+
+  // Animate panels
+  meshes.forEach(m => {
+    const d = m.userData;
+    m.position.x = d.baseX + Math.sin(t * d.floatSpX + d.phase) * 1.2;
+    m.position.y = d.baseY + Math.cos(t * d.floatSpY + d.phase) * .9;
+    m.rotation.y += 0.0003;
+    if (m.material.opacity < d.targetOp)
+      m.material.opacity = Math.min(d.targetOp, m.material.opacity + 0.002);
+  });
+
+  // Grid slow rotation
+  grid.rotation.y = t * 0.015;
+
+  renderer.render(scene, camera);
+}
+animate();
+
+/* expose reveal trigger */
+window._sceneReveal = function () { revealed = true; };
+
+})(); // end buildScene
+</script>
+
+<!-- ══════════════════════════════════════════════════════════
+     LOADER ANIMATION
+═══════════════════════════════════════════════════════════ -->
+<script>
+(function runLoader() {
+  const numEl     = document.getElementById('ldr-num');
+  const barEl     = document.getElementById('ldr-bar');
+  const statusEl  = document.getElementById('ldr-status');
+  const cornerSt  = document.getElementById('ldr-status-corner');
+  const loaderEl  = document.getElementById('loader');
+  const pageEl    = document.getElementById('main-page');
+  const footerEl  = document.getElementById('main-footer');
+
+  const STEPS = [
+    { at:0,   txt:'Initializing visualization engine' },
+    { at:.18, txt:'Loading publisher logo assets' },
+    { at:.36, txt:'Building 3-D environment' },
+    { at:.54, txt:'Indexing 16,000+ journal entries' },
+    { at:.72, txt:'Calibrating search engine' },
+    { at:.9,  txt:'Ready' },
+  ];
+
+  const DURATION = 3400; // ms
+  const start = performance.now();
+
+  function tick(now) {
+    const elapsed  = now - start;
+    const progress = Math.min(elapsed / DURATION, 1);
+    const eased    = M.easeInOut(progress);
+    const num      = Math.floor(eased * 100);
+
+    numEl.textContent    = num;
+    barEl.style.width    = (eased * 100) + '%';
+
+    // status text from steps
+    let txt = STEPS[0].txt;
+    for (const s of STEPS) if (progress >= s.at) txt = s.txt;
+    statusEl.textContent  = txt;
+    cornerSt.textContent  = num + '%';
+
+    // glow the number near 100%
+    if (progress > .85)
+      numEl.style.webkitTextStroke = `1.5px rgba(0,245,255,${M.map(progress,.85,1,.35,.9)})`;
+
+    if (progress < 1) {
+      requestAnimationFrame(tick);
+    } else {
+      // Hold a moment, then reveal
+      setTimeout(revealScene, 520);
+    }
+  }
+
+  requestAnimationFrame(tick);
+
+  function revealScene() {
+    // Animate loader out
+    loaderEl.style.transition = 'opacity 1s ease';
+    loaderEl.style.opacity    = '0';
+
+    // Trigger Three.js camera fly-in
+    if (window._sceneReveal) window._sceneReveal();
+
+    // Fade in page content
+    setTimeout(() => {
+      loaderEl.style.display  = 'none';
+      pageEl.style.transition  = 'opacity 1.1s ease 0.1s';
+      pageEl.style.opacity     = '1';
+      footerEl.style.transition = 'opacity 1.1s ease 0.4s';
+      footerEl.style.opacity   = '1';
+    }, 950);
+  }
+})();
+</script>
+
+<!-- ══════════════════════════════════════════════════════════
+     APP LOGIC  — search & results
+═══════════════════════════════════════════════════════════ -->
+<script>
+const YEARS = ['2025','2022','2019','2016','2013','2010'];
+let DB = null, currentMode = 'title';
+
+async function loadData() {
+  const res = await fetch('abdc_data.json');
+  DB = await res.json();
+}
+loadData();
+
+document.querySelectorAll('.mode-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    currentMode = btn.dataset.mode;
+    const ph = { title:'e.g. Academy of Management Journal…', issn:'e.g. 0001-4273', issn_online:'e.g. 1948-0989' };
+    document.getElementById('search-input').placeholder = ph[currentMode];
+  });
+});
+
+document.getElementById('search-btn').addEventListener('click', doSearch);
+document.getElementById('search-input').addEventListener('keydown', e => { if (e.key==='Enter') doSearch(); });
+
+async function doSearch() {
+  const raw = document.getElementById('search-input').value.trim();
+  if (!raw) return;
+
+  document.getElementById('page-loader').style.display = 'flex';
+  document.getElementById('results').style.display     = 'none';
+  document.getElementById('empty-state').style.display = 'none';
+
+  if (!DB) await loadData();
+  await new Promise(r => setTimeout(r, 80));
+
+  const query = raw.toLowerCase().replace(/\s+/g,' ');
+  const byYear = {};
+
+  YEARS.forEach(yr => {
+    const journals = DB[yr] || [];
+    let match = null;
+    if (currentMode==='title') {
+      match = journals.find(j => j.title.toLowerCase()===query)
+           || journals.find(j => j.title.toLowerCase().startsWith(query))
+           || journals.find(j => j.title.toLowerCase().includes(query));
+    } else {
+      const cleanQ = raw.replace(/[^0-9X]/gi,'').toUpperCase();
+      match = journals.find(j => (j[currentMode]||'').replace(/[^0-9X]/gi,'').toUpperCase()===cleanQ);
+    }
+    byYear[yr] = match || null;
+  });
+
+  document.getElementById('page-loader').style.display = 'none';
+
+  if (!Object.values(byYear).some(Boolean)) {
+    document.getElementById('empty-state').style.display = 'block';
+    return;
+  }
+  renderResults(raw, byYear);
+}
+
+function renderResults(query, byYear) {
+  document.getElementById('query-chip').textContent = `"${query}"`;
+
+  YEARS.forEach(yr => {
+    const tab = document.querySelector(`.year-tab[data-year="${yr}"]`);
+    tab.querySelector('span').className = byYear[yr] ? 'listed-dot' : 'unlisted-dot';
+  });
+
+  const panelsEl = document.getElementById('panels');
+  panelsEl.innerHTML = '';
+  YEARS.forEach(yr => {
+    const div = document.createElement('div');
+    div.className   = 'year-panel';
+    div.dataset.year = yr;
+    div.innerHTML   = byYear[yr] ? buildCard(byYear[yr], yr) : buildNotListed(yr);
+    panelsEl.appendChild(div);
+  });
+
+  activateTab(YEARS.find(yr => byYear[yr]) || YEARS[0]);
+  document.getElementById('results').style.display = 'block';
+  document.getElementById('results').scrollIntoView({ behavior:'smooth', block:'start' });
+}
+
+function activateTab(year) {
+  document.querySelectorAll('.year-tab').forEach(t  => t.classList.remove('active'));
+  document.querySelectorAll('.year-panel').forEach(p => p.classList.remove('active'));
+  document.querySelector(`.year-tab[data-year="${year}"]`)?.classList.add('active');
+  document.querySelector(`.year-panel[data-year="${year}"]`)?.classList.add('active');
+}
+document.getElementById('year-tabs').addEventListener('click', e => {
+  const tab = e.target.closest('.year-tab');
+  if (tab) activateTab(tab.dataset.year);
+});
+
+function ratingClass(r) {
+  const v=(r||'').trim().toUpperCase().replace(/\s/g,'');
+  return v==='A*'?'astar':v==='A'?'a':v==='B'?'b':'c';
+}
+function fld(label, val, cls='') {
+  if (!val) return '';
+  return `<div class="card-field"><label>${label}</label><span${cls?` class="${cls}"`:''} >${esc(val)}</span></div>`;
+}
+function buildCard(j, yr) {
+  const newStyle=['2025','2022','2019','2016'].includes(yr);
+  let f = fld('ISSN (Print)',  j.issn,'iv') +
+          fld('ISSN (Online)', j.issn_online,'iv') +
+          fld('Year Inception',j.year_inception) +
+          fld('FoR Code',      j.for_code);
+  if (newStyle && j.publisher) f = fld('Publisher', j.publisher) + f;
+  if (!newStyle && j.www) f += `<div class="card-field"><label>Website</label><a href="${j.www}" target="_blank" rel="noopener">${esc(j.www)}</a></div>`;
+  return `<div class="journal-card">
+    <div class="card-top">
+      <div class="journal-title-card">${esc(j.title)}</div>
+      <div class="rating-badge ${ratingClass(j.rating)}">${esc((j.rating||'').trim()||'—')}</div>
+    </div>
+    <div class="card-grid">${f}</div>
+  </div>`;
+}
+function buildNotListed(yr) {
+  return `<div class="not-listed">
+    <div class="not-listed-icon">📭</div>
+    <h3>Not listed in ${yr}</h3>
+    <p>This journal does not appear in the ABDC Journal Quality List for ${yr}.</p>
+  </div>`;
+}
+function esc(s) {
+  return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+</script>
+</body>
+</html>
